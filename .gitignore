@@ -1,0 +1,29 @@
+# Virtual environment
+.venv/
+
+# Downloaded videos and frames
+downloads/
+frames/
+
+# Obsidian notes output (personal, not shared)
+reels/
+
+# Instagram cookies - NEVER commit these (live session token)
+cookies.txt
+*.cookie
+
+# Whisper model cache
+huggingface/
+.cache/
+
+# Config with API keys
+config.toml
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+
+# OS files
+.DS_Store
+Thumbs.db
