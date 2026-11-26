@@ -1,65 +1,136 @@
 # Reel Stack
 
-A personal pipeline that turns saved Instagram Reels into searchable, organized Markdown notes in your Obsidian vault.
-
-## What it does
+Turn saved Instagram Reels into a searchable, structured **Obsidian Knowledge Base** that works for both you and your AI coding agents.
 
 ```
-Reel URL → download → transcript + keyframes → LLM extract → Obsidian note
+Instagram Reel URL(s)
+  → yt-dlp (video + caption/creator metadata)
+  → faster-whisper medium (multilingual speech → clean English transcript)
+  → smart frame funnel (ffmpeg scene cuts + dHash dedup + local RapidOCR → 0–5 frames)
+  → Agent Mode (inbox/<id>/ + web-verified GitHub/website lookup)
+  → Obsidian Vault (<Tool Name>.md + _index.md + Reels Library.base + auto-cleanup)
 ```
 
-Each reel becomes one `.md` note with structured frontmatter:
-- `type` (tool, product, concept, quote, place, other)
-- `summary`, `links`, `products`, `quotes`
-- `search_terms` — written by an LLM so plain keyword search finds it
+---
 
-## Requirements
+## Why Reel Stack?
 
-- Python 3.10+
-- [ffmpeg](https://ffmpeg.org/download.html) installed and on your PATH  
-  Windows: `winget install --id Gyan.FFmpeg -e`
+- **Content-named notes for Graph View:** Files are named after the tool or topic (e.g., `Modern Web Guidance.md`, `Remotion.md`), not random IDs — with safe disambiguation if two reels cover the same topic.
+- **Zero raw transcript clutter:** Final Markdown notes keep only reusable knowledge (`name`, `type`, `category`, `gist`, `Summary`, `Setup & Commands`, `Full Notes & Key Points`, `website`, `github`, `links`, `products`, `search_terms`). Irrelevant empty fields are omitted.
+- **Zero-waste Smart Frame Funnel:** Dynamic scene detection + `Pillow` perceptual hashing + local `RapidOCR` drops talking-head shots, duplicate slides, and animated captions — passing only `0–5` high-signal frames (or `0` images when caption + transcript cover everything).
+- **100% free & local pre-processing:** Download, translation/transcription, and OCR run locally on your machine with `$0` API cost. Agent Mode uses your IDE agent (`Antigravity`, `Claude Code`, `Cursor`, `Codex`) with no external API keys needed.
+- **Missing-link resolution + attachments:** If a reel names a repo or tool without printing the URL, the AI agent verifies and fetches the official GitHub/website link automatically — or flags `needs_link: true` and asks you to paste it (directly inside `Reels Library.base` or via `attach`).
+- **Two Obsidian-wide dashboards (`_index.md` + `Reels Library.base`):** Browse 100+ saved reels on one screen grouped by category, filter/edit inline in Obsidian Bases, and let AI agents scan `_index.md` in one read.
+- **Automatic cleanup:** Raw `.mp4`, frames, and `inbox/` bundles are deleted automatically as soon as the Obsidian note is written (`--keep-media` overrides this for debugging).
 
-## Setup
+---
 
+## Quick Setup (2 Steps)
+
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/dhawalshende/REEL_STACK.git
+cd REEL_STACK
+.\setup.ps1
+```
+
+### macOS / Linux
 ```bash
-git clone https://github.com/YOUR_USERNAME/reel-stack.git
-cd reel-stack
+git clone https://github.com/dhawalshende/REEL_STACK.git
+cd REEL_STACK
+chmod +x setup.sh && ./setup.sh
+```
 
+The setup script checks/installs `ffmpeg`, creates `.venv`, installs `requirements.txt`, creates your gitignored `config.toml` (pointing to your Obsidian `reels/` folder) and `urls.txt`, and registers the `reel-stack` AI agent skill if supported.
+
+<details>
+<summary>Manual setup (if you prefer step-by-step)</summary>
+
+- Requires Python 3.10+ and [`ffmpeg`](https://ffmpeg.org/download.html) (`winget install --id Gyan.FFmpeg -e` on Windows).
+```bash
 python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-# macOS/Linux:
-source .venv/bin/activate
-
+# Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+cp config.example.toml config.toml
+cp urls.example.txt urls.txt
 ```
+</details>
 
-## Usage (work in progress)
+---
 
+## Daily Workflow
+
+### 1. Collect Links on Phone → Batch Run on PC
+- Share reels from Instagram to a **WhatsApp "Message Yourself"** chat or your phone Notes app.
+- Whenever you're on your PC, paste them into `urls.txt` (optional inline context: `URL | DM note`), then run:
 ```bash
-python -m pipeline.download <instagram_reel_url>
+# Process all new URLs in urls.txt:
+python -m pipeline.run
+
+# Or process a single reel:
+python -m pipeline.run "https://www.instagram.com/reel/<REEL_ID>/"
+```
+Already-processed reels (checked by frontmatter `id:` in your Obsidian vault) and duplicates are skipped automatically before touching Instagram, consecutive downloads pause safely (`--delay 5`s), and errors log to `failures.log`.
+
+### 2. Save to Obsidian (Agent Mode)
+Just tell your AI agent in chat:
+- **`"proceed inbox"`** / **`"proceed to the inbox"`** / **`"proceed"`**
+
+The agent reads each bundle + frame images in `inbox/`, verifies any missing GitHub/website URLs via search, writes `extracted.json`, and runs `save-all` — writing the `.md` note, updating `_index.md` + `Reels Library.base`, and cleaning up temporary media automatically.
+
+*(Manual CLI equivalents if ever needed:)*
+```bash
+python -m pipeline.note save <REEL_ID>          # save one note (auto-cleans temp media)
+python -m pipeline.note save-all                # save all ready inbox/<id>/extracted.json
+python -m pipeline.note save-all --keep-media   # keep temp mp4/frames/inbox for debugging
+python -m pipeline.note index                   # rebuild _index.md & ensure Reels Library.base
 ```
 
-## Pipeline layers
+### 3. Attach DM Links, Repos, Notes, or Files Later
+- **From Obsidian:** Open `Reels Library.base` $\rightarrow$ **Missing Links** view $\rightarrow$ paste the URL directly into the `GitHub` or `Website` cell.
+- **From CLI:**
+```bash
+python -m pipeline.note attach <REEL_ID_OR_NAME> --github "https://github.com/..." --website "https://..." --note "From DM" --file guide.pdf
+```
 
-| Layer | What it does | Status |
-|-------|-------------|--------|
-| 0 | Setup: Python, ffmpeg, yt-dlp, faster-whisper | ✅ Done |
-| 1 | Download a reel to mp4 | 🔄 Next |
-| 2 | Transcribe audio (faster-whisper) | ⏳ Pending |
-| 3 | Extract keyframes (ffmpeg) | ⏳ Pending |
-| 4 | LLM extraction to structured JSON | ⏳ Pending |
-| 5 | Write Obsidian note | ⏳ Pending |
-| 6 | Batch mode + safety (skip done, log failures) | ⏳ Pending |
-| 7 | Swappable model backends (Groq, Claude, Ollama) | ⏳ Pending |
-| 8 | Phone capture via Telegram bot + Supabase queue | ⏳ Pending |
+### 4. Use Your Reel Knowledge Base in Any Chat
+Because `AGENTS.md`, `CLAUDE.md`, and `.agent/skills/reel-stack/SKILL.md` are bundled right in the repo (and optionally installed globally by `setup`), your AI agent understands phrases like:
+- *"Open my reel knowledge base"*
+- *"What are the reels saved in my reel knowledge base?"*
+- *"Use my saved reel knowledge"* / *"Help me find a tool from my saved reels"*
+- *"Proceed inbox"*
+
+---
+
+## Project Structure
+
+```
+reel-stack/
+├── .agent/skills/reel-stack/SKILL.md   # Bundled AI agent skill
+├── AGENTS.md                           # Agent operating guide (single source of truth)
+├── CLAUDE.md                           # Points Claude/agents to AGENTS.md
+├── pipeline/
+│   ├── download.py                     # Layer 1: yt-dlp video + clean .info.json metadata
+│   ├── transcribe.py                   # Layer 2: faster-whisper (medium, translate) + timestamps
+│   ├── frames.py                       # Layer 3: dynamic scene + dHash + local RapidOCR funnel
+│   ├── extract.py                      # Layer 4: Agent Mode inbox bundler + schema validator
+│   ├── note.py                         # Layer 5: Obsidian note writer, attach, _index.md, .base
+│   └── run.py                          # Layer 6: single URL & urls.txt batch runner
+├── config.example.toml                 # Copy to config.toml (gitignored)
+├── urls.example.txt                    # Copy to urls.txt (gitignored)
+├── requirements.txt
+├── setup.ps1                           # 1-command Windows setup
+├── setup.sh                            # 1-command macOS/Linux setup
+└── README.md
+```
+
+---
 
 ## Notes
 
-- Only process reels you have saved yourself — scraping public content conflicts with Instagram's ToS.
-- Cookie files (`cookies.txt`) are gitignored — they are live session tokens, never commit them.
-- LLM extraction is the only step that costs API credits. All other steps run locally for free.
+- Only process reels you saved yourself — scraping public content conflicts with Instagram's Terms of Use.
+- `config.toml`, `urls.txt`, `failures.log`, `downloads/`, `frames/`, `inbox/`, `reels/`, and `cookies.txt` are gitignored.
 
 ## Stack
 
-`yt-dlp` · `faster-whisper` · `ffmpeg` · Python 3.10+
+`Python 3.10+` · `yt-dlp` · `faster-whisper` · `ffmpeg` · `Pillow` · `RapidOCR` · `Obsidian` · `Obsidian Bases`

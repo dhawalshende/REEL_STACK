@@ -1,0 +1,11 @@
+# Copy this file to config.toml (config.toml is gitignored)
+
+[obsidian]
+# Where processed reel Markdown notes should be saved.
+# Example for an Obsidian vault:
+# vault_reels_dir = "D:/Second_Brain/Second_Brain/reels"
+vault_reels_dir = "reels"
+
+[lifecycle]
+# Automatically delete raw mp4, temp frames, and inbox bundle once the Obsidian note is saved.
+cleanup_after_save = true

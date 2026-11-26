@@ -1,0 +1,11 @@
+# Add one Instagram Reel URL per line (lines starting with # are ignored).
+# Optional: attach a personal note or DM link using " | "
+#
+# Examples:
+# https://www.instagram.com/reel/Dfq5CMCv29M/
+# https://www.instagram.com/reel/EXAMPLE123/ | DM link: https://github.com/example/repo
+
+https://www.instagram.com/reel/DgNHFsWoQkW/?utm_source=ig_web_copy_link&gwpx=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==
+https://www.instagram.com/reel/DgEnfQmuViz/?utm_source=ig_web_copy_link&hvrq=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==
+https://www.instagram.com/reel/DgC-oQPhs_n/?utm_source=ig_web_copy_link&fqnt=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==Routine in 3 Lines
+Paste links in 

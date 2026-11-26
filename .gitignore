@@ -4,6 +4,7 @@
 # Downloaded videos and frames
 downloads/
 frames/
+inbox/
 
 # Obsidian notes output (personal, not shared)
 reels/
@@ -18,6 +19,10 @@ huggingface/
 
 # Config with API keys
 config.toml
+
+# Batch input and failure logs
+urls.txt
+failures.log
 
 # Python cache
 __pycache__/
