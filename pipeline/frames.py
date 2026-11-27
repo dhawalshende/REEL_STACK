@@ -26,17 +26,19 @@ from PIL import Image
 from rapidocr_onnxruntime import RapidOCR
 
 from pipeline.download import load_metadata
+from pipeline.gpu import register_cuda_dlls
 from pipeline.transcribe import load_transcript
 
 MAX_FRAMES = 5
 WIDTH = 720
 SCENE_THRESHOLD = 0.18   # catches visual cuts & UI overlays
-MIN_GAP_SEC = 0.6        # prevents burst frames during transitions
-MAX_GAP_SEC = 1.5        # catches typing animations / slow reveals
+MIN_GAP_SEC = 0.8        # prevents burst frames during transitions
+MAX_GAP_SEC = 2.0        # catches typing animations / slow reveals
 DHASH_MAX_HAMMING = 6    # <=6/64 bits difference = visually identical frame
 OCR_MIN_CONF = 0.72      # drops skewed/blurry background decoration text
 SLIDE_OVERLAP_MAX = 0.40 # >=40% token overlap with a kept frame = duplicate slide
 MIN_SCORE = 12           # drops decorative B-roll & low-info subtitle frames
+_OCR_ENGINE: RapidOCR | None = None
 
 # Patterns that strongly indicate actionable on-screen content
 HIGH_SIGNAL_RE = re.compile(
@@ -149,13 +151,41 @@ def _spoken_near(ts: float, segments: list[dict], window: float = 2.0) -> str:
     return " ".join(hits).strip()
 
 
+def _get_ocr() -> RapidOCR:
+    """Initialize and cache RapidOCR once per process, using CUDA when available."""
+    global _OCR_ENGINE
+    if _OCR_ENGINE is not None:
+        return _OCR_ENGINE
+
+    register_cuda_dlls()
+    common_opts = {
+        "use_angle_cls": False,
+        "det_model_path": None,
+        "det_limit_side_len": 540,
+        "rec_model_path": None,
+    }
+    try:
+        import onnxruntime as ort
+        if "CUDAExecutionProvider" in ort.get_available_providers():
+            engine = RapidOCR(det_use_cuda=True, rec_use_cuda=True, **common_opts)
+            if "CUDAExecutionProvider" in engine.text_detector.infer.session.get_providers():
+                _OCR_ENGINE = engine
+                print("RapidOCR running on CUDA.")
+                return _OCR_ENGINE
+    except Exception:
+        pass
+
+    _OCR_ENGINE = RapidOCR(**common_opts)
+    return _OCR_ENGINE
+
+
 def _filter_with_ocr(
     unique_frames: list[tuple[Path, float]],
     known_text: str,
     segments: list[dict],
 ) -> list[dict]:
     """Step 3: Run local RapidOCR, drop subtitle filler/redundant frames, and rank."""
-    ocr = RapidOCR()
+    ocr = _get_ocr()
     known_tokens = _tokenize(known_text)
     seen_ocr_tokens: set[str] = set()
     survivors: list[dict] = []

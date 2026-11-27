@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.note import resolve_vault_dir
-from pipeline.run import extract_reel_id, is_already_done, process_one
+from pipeline.run import extract_reel_id, is_already_done, process_one, wait_rate_limit
 
 
 def load_supabase_config() -> tuple[str, str]:
@@ -115,7 +115,7 @@ def sync_from_supabase(
     target_vault = resolve_vault_dir(vault_dir)
     inbox_root = Path("inbox")
     stats = {"processed": 0, "skipped": 0, "failed": 0}
-    downloaded_count = 0
+    last_download_at: float | None = None
 
     for idx, row in enumerate(rows, start=1):
         row_id = row["id"]
@@ -131,17 +131,14 @@ def sync_from_supabase(
                 stats["skipped"] += 1
                 continue
 
-        if downloaded_count > 0 and delay_sec > 0:
-            print(f"  Pausing {delay_sec:.1f}s before next download...")
-            time.sleep(delay_sec)
+        wait_rate_limit(last_download_at, delay_sec)
 
         try:
+            last_download_at = time.monotonic()
             process_one(url, user_notes=notes)
-            downloaded_count += 1
             mark_reel_status(base_url, api_key, row_id, "done")
             stats["processed"] += 1
         except Exception as exc:
-            downloaded_count += 1
             stats["failed"] += 1
             err_msg = f"{type(exc).__name__}: {exc}"
             print(f"  FAILED: {err_msg}")

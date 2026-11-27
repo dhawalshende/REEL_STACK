@@ -1,0 +1,7 @@
+# Optional GPU acceleration for NVIDIA GPUs (CUDA 12 + cuDNN 9).
+# Install after requirements.txt:
+#   pip uninstall -y onnxruntime
+#   pip install -r requirements-gpu.txt
+nvidia-cublas-cu12
+nvidia-cudnn-cu12
+onnxruntime-gpu>=1.22,<1.27

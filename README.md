@@ -51,6 +51,8 @@ The setup script checks/installs `ffmpeg`, creates `.venv`, installs `requiremen
 python -m venv .venv
 # Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
+# Optional — NVIDIA GPU acceleration (CUDA 12):
+# pip uninstall -y onnxruntime && pip install -r requirements-gpu.txt
 cp config.example.toml config.toml
 cp urls.example.txt urls.txt
 ```
@@ -75,6 +77,26 @@ python -m pipeline.run
 python -m pipeline.run "https://www.instagram.com/reel/<REEL_ID>/"
 ```
 Already-processed reels (checked by frontmatter `id:` in your Obsidian vault) and duplicates are skipped automatically before touching Instagram, consecutive downloads pause safely (`--delay 5`s), and errors log to `failures.log`.
+
+<details>
+<summary>Optional: Phone-to-PC Queue Setup (Telegram Bot + Supabase)</summary>
+
+1. **Create a private Telegram bot:** Message `@BotFather` (`/newbot`) to get `TELEGRAM_BOT_TOKEN`, and message `@userinfobot` to get your numeric `ALLOWED_TELEGRAM_USER_ID`.
+2. **Create the queue table:** Run [`supabase/migrations/001_pending_reels.sql`](supabase/migrations/001_pending_reels.sql) in your Supabase project's SQL Editor (or `supabase db push`).
+3. **Deploy the webhook Edge Function:**
+   ```bash
+   supabase secrets set TELEGRAM_BOT_TOKEN="<token>" ALLOWED_TELEGRAM_USER_ID="<user_id>" TELEGRAM_WEBHOOK_SECRET="<random_secret>"
+   supabase functions deploy telegram-webhook --no-verify-jwt
+   ```
+4. **Register the Telegram webhook & local config:**
+   ```bash
+   curl -X POST "https://api.telegram.org/bot<token>/setWebhook" \
+     -H "Content-Type: application/json" \
+     -d '{"url":"https://<PROJECT_REF>.supabase.co/functions/v1/telegram-webhook","secret_token":"<random_secret>"}'
+   ```
+   Then uncomment `[supabase]` (`url` and `service_role_key`) in `config.toml` and run `python -m pipeline.run --sync`.
+
+</details>
 
 ### 2. Save to Obsidian (Agent Mode)
 Just tell your AI agent in chat:
@@ -117,6 +139,7 @@ reel-stack/
 │   ├── download.py                     # Layer 1: yt-dlp video + clean .info.json metadata
 │   ├── transcribe.py                   # Layer 2: faster-whisper (medium, translate) + timestamps
 │   ├── frames.py                       # Layer 3: dynamic scene + dHash + local RapidOCR funnel
+│   ├── gpu.py                          # Optional CUDA 12 DLL helper (auto-falls back to CPU)
 │   ├── extract.py                      # Layer 4: Agent Mode inbox bundler + schema validator
 │   ├── note.py                         # Layer 5: Obsidian note writer, attach, _index.md, .base
 │   ├── run.py                          # Layer 6: single URL, urls.txt & --sync runner
@@ -127,6 +150,7 @@ reel-stack/
 ├── config.example.toml                 # Copy to config.toml (gitignored)
 ├── urls.example.txt                    # Copy to urls.txt (gitignored)
 ├── requirements.txt
+├── requirements-gpu.txt                # Optional NVIDIA CUDA 12 + onnxruntime-gpu wheels
 ├── setup.ps1                           # 1-command Windows setup
 ├── setup.sh                            # 1-command macOS/Linux setup
 └── README.md

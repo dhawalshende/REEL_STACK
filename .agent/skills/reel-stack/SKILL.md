@@ -12,8 +12,8 @@ Trigger this skill whenever the user says any of the following (or close variati
 - **Find / Use Saved Reel Knowledge:** `"open or use my reel knowledge"`, `"use my saved reel knowledge"`, `"help me find a tool from my saved reels"`, `"used or help me find a tool from my saved reels"`, `"give me ... from saved reels"`, `"tell me ... from saved reels"`
 
 ## Locating the Workspace & Vault
-1. **Repo path:** Check the current workspace first; if operating from another project, check `D:\Reel_Stack` (or check `config.toml` inside it).
-2. **Obsidian Reels Folder (`vault_reels_dir`):** Read `config.toml` (`[obsidian] vault_reels_dir`) or `REEL_STACK_VAULT_DIR`. For this workspace setup, it resolves to `D:\Second_Brain\Second_Brain\reels` (or `./reels` in fresh clones).
+1. **Repo path:** Check the current workspace first; if operating from another project, locate your Reel Stack clone and read `config.toml` inside it.
+2. **Obsidian Reels Folder (`vault_reels_dir`):** Read `config.toml` (`[obsidian] vault_reels_dir`) or `REEL_STACK_VAULT_DIR`, falling back to `./reels` in fresh clones.
 
 ---
 

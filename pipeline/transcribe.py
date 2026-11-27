@@ -28,8 +28,11 @@ from pathlib import Path
 import numpy as np
 from faster_whisper import WhisperModel
 
+from pipeline.gpu import register_cuda_dlls
+
 SAMPLE_RATE = 16_000   # Whisper requires 16 kHz mono audio
 MODEL_NAME  = "medium"
+_MODEL_CACHE: tuple[tuple[str, str, str], WhisperModel] | None = None
 
 
 def _extract_audio(video_path: Path) -> np.ndarray:
@@ -51,24 +54,36 @@ def _extract_audio(video_path: Path) -> np.ndarray:
 
 
 def _pick_device() -> tuple[str, str]:
-    """Return (device, compute_type) — GPU if CUDA 12 runtime is available, else CPU.
-
-    ctranslate2 requires cublas64_12.dll (CUDA 12 Toolkit) for GPU inference.
-    If those runtime libraries are not installed, we fall back to CPU + int8
-    gracefully so the pipeline works on any machine without extra setup.
-    To enable GPU: install CUDA 12 Toolkit from https://developer.nvidia.com/cuda-downloads
-    """
+    """Return (device, compute_type) — GPU if CUDA 12 runtime is available, else CPU."""
+    register_cuda_dlls()
     try:
         import ctranslate2
         if ctranslate2.get_cuda_device_count() > 0:
-            # Quick probe: allocate a tiny CTranslate2 storage object on CUDA
-            # to verify the runtime DLLs (cublas, etc.) are actually loadable.
-            ctranslate2.StorageView([1], ctranslate2.DataType.float32, ctranslate2.Device.cuda)
+            ctranslate2.StorageView.from_array(np.zeros((1,), dtype=np.float32)).to_device(
+                ctranslate2.Device.cuda
+            )
             return "cuda", "float16"
     except Exception:
         pass
     print("GPU runtime libraries not found — running on CPU (int8).")
     return "cpu", "int8"
+
+
+def _get_model() -> tuple[WhisperModel, str, str]:
+    """Load and cache WhisperModel once per process; skip HF check when cached."""
+    global _MODEL_CACHE
+    device, compute_type = _pick_device()
+    key = (MODEL_NAME, device, compute_type)
+    if _MODEL_CACHE is not None and _MODEL_CACHE[0] == key:
+        return _MODEL_CACHE[1], device, compute_type
+
+    print(f"Loading {MODEL_NAME} model on {device.upper()} ({compute_type})...")
+    try:
+        model = WhisperModel(MODEL_NAME, device=device, compute_type=compute_type, local_files_only=True)
+    except Exception:
+        model = WhisperModel(MODEL_NAME, device=device, compute_type=compute_type)
+    _MODEL_CACHE = (key, model)
+    return model, device, compute_type
 
 
 def load_transcript(video_path: str | Path) -> dict:
@@ -91,9 +106,7 @@ def transcribe(video_path: str | Path, save_json: bool = True) -> dict:
     print(f"Audio: {duration:.1f}s")
 
     # --- Model ---
-    device, compute_type = _pick_device()
-    print(f"Loading {MODEL_NAME} model on {device.upper()} ({compute_type})...")
-    model = WhisperModel(MODEL_NAME, device=device, compute_type=compute_type)
+    model, _, _ = _get_model()
 
     # --- Transcribe ---
     print(f"Transcribing: {video_path.name}")

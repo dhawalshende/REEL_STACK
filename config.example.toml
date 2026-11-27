@@ -3,7 +3,7 @@
 [obsidian]
 # Where processed reel Markdown notes should be saved.
 # Example for an Obsidian vault:
-# vault_reels_dir = "D:/Second_Brain/Second_Brain/reels"
+# vault_reels_dir = "C:/Users/you/Documents/Obsidian/Vault/reels"  # or ~/Obsidian/Vault/reels
 vault_reels_dir = "reels"
 
 [lifecycle]

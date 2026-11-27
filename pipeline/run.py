@@ -68,6 +68,16 @@ def _log_failure(log_path: Path, url: str, err: Exception) -> None:
         f.write(entry)
 
 
+def wait_rate_limit(last_download_at: float | None, delay_sec: float) -> None:
+    """Sleep only the remaining time since last Instagram fetch (skip if already elapsed)."""
+    if last_download_at is None or delay_sec <= 0:
+        return
+    remaining = delay_sec - (time.monotonic() - last_download_at)
+    if remaining > 0:
+        print(f"  Pausing {remaining:.1f}s before next download...")
+        time.sleep(remaining)
+
+
 def process_one(url: str, user_notes: str = "") -> Path:
     """Run Layers 1-4 for a single reel URL and return the inbox folder path."""
     mp4_path, metadata = download_reel(url)
@@ -93,7 +103,7 @@ def run_batch(
     seen_ids: set[str] = set()
 
     stats = {"processed": 0, "skipped": 0, "failed": 0}
-    downloaded_count = 0
+    last_download_at: float | None = None
 
     for idx, (url, note) in enumerate(items, start=1):
         print(f"\n[{idx}/{len(items)}] {url}")
@@ -113,16 +123,13 @@ def run_batch(
                     stats["skipped"] += 1
                     continue
 
-        if downloaded_count > 0 and delay_sec > 0:
-            print(f"  Pausing {delay_sec:.1f}s before next download...")
-            time.sleep(delay_sec)
+        wait_rate_limit(last_download_at, delay_sec)
 
         try:
+            last_download_at = time.monotonic()
             process_one(url, user_notes=note)
-            downloaded_count += 1
             stats["processed"] += 1
         except Exception as exc:
-            downloaded_count += 1
             stats["failed"] += 1
             _log_failure(log_path, url, exc)
             print(f"  FAILED: {type(exc).__name__}: {exc} (logged to {log_path})")

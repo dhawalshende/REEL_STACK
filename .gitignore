@@ -17,17 +17,21 @@ cookies.txt
 huggingface/
 .cache/
 
-# Config with API keys
+# Config with API keys & local env files
 config.toml
+.env
+.env.*
+supabase/.temp/
 
 # Batch input and failure logs
 urls.txt
 failures.log
 
-# Python cache
+# Python & test cache
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
 
 # OS files
 .DS_Store
