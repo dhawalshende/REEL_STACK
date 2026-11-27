@@ -45,4 +45,6 @@ python -m pipeline.note attach <REEL_ID_OR_NOTE_NAME> --github "https://..." --w
 - `pipeline/frames.py` — 4-step dynamic scene + `dHash` + local `RapidOCR` funnel (0–5 frames)
 - `pipeline/extract.py` — Agent Mode `inbox/<id>/` bundler + JSON schema validator
 - `pipeline/note.py` — Content-named Obsidian `.md` writer, `attach`, `save-all`, `_index.md`, `Reels Library.base`, auto-cleanup
-- `pipeline/run.py` — Single URL & `urls.txt` batch runner
+- `pipeline/run.py` — Single URL, `urls.txt`, and `--sync` runner
+- `pipeline/sync.py` — Pulls `pending` rows from Supabase (`pending_reels`) and marks `done`/`failed`
+- `supabase/` — Postgres migration + `telegram-webhook` Edge Function (Layer 8 phone capture)

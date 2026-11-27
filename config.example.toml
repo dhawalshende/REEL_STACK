@@ -9,3 +9,8 @@ vault_reels_dir = "reels"
 [lifecycle]
 # Automatically delete raw mp4, temp frames, and inbox bundle once the Obsidian note is saved.
 cleanup_after_save = true
+
+[supabase]
+# Optional (Layer 8): Telegram bot -> Supabase queue sync (`python -m pipeline.run --sync`)
+# url = "https://YOUR_PROJECT_ID.supabase.co"
+# service_role_key = "YOUR_SERVICE_ROLE_OR_SECRET_KEY"

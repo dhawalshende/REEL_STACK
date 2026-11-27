@@ -61,10 +61,14 @@ cp urls.example.txt urls.txt
 ## Daily Workflow
 
 ### 1. Collect Links on Phone → Batch Run on PC
-- Share reels from Instagram to a **WhatsApp "Message Yourself"** chat or your phone Notes app.
-- Whenever you're on your PC, paste them into `urls.txt` (optional inline context: `URL | DM note`), then run:
+Choose either method:
+- **Zero-server (copy-paste):** Share reels to WhatsApp "Message Yourself" / Notes, paste into `urls.txt`, then run `python -m pipeline.run`.
+- **Telegram Bot + Supabase Queue (Layer 8):** Share directly from Instagram → your private Telegram bot (`supabase/functions/telegram-webhook`). It saves links to Postgres (`pending_reels`) even when your laptop is off; whenever you're on your PC, run:
 ```bash
-# Process all new URLs in urls.txt:
+# Sync all pending reels queued via Telegram:
+python -m pipeline.run --sync
+
+# Or process all URLs in urls.txt:
 python -m pipeline.run
 
 # Or process a single reel:
@@ -115,7 +119,11 @@ reel-stack/
 │   ├── frames.py                       # Layer 3: dynamic scene + dHash + local RapidOCR funnel
 │   ├── extract.py                      # Layer 4: Agent Mode inbox bundler + schema validator
 │   ├── note.py                         # Layer 5: Obsidian note writer, attach, _index.md, .base
-│   └── run.py                          # Layer 6: single URL & urls.txt batch runner
+│   ├── run.py                          # Layer 6: single URL, urls.txt & --sync runner
+│   └── sync.py                         # Layer 8: Supabase pending_reels sync
+├── supabase/
+│   ├── migrations/001_pending_reels.sql
+│   └── functions/telegram-webhook/index.ts
 ├── config.example.toml                 # Copy to config.toml (gitignored)
 ├── urls.example.txt                    # Copy to urls.txt (gitignored)
 ├── requirements.txt

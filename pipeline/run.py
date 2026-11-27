@@ -147,10 +147,16 @@ def main() -> None:
         help="Instagram reel URL or path to a urls.txt file (default: urls.txt)",
     )
     parser.add_argument("--note", default="", help="Optional note/DM context (single URL mode).")
+    parser.add_argument("--sync", action="store_true", help="Pull pending reels queued in Supabase (Layer 8).")
     parser.add_argument("--vault", default=None, help="Override Obsidian reels directory.")
     parser.add_argument("--delay", type=float, default=5.0, help="Seconds to pause between downloads.")
     parser.add_argument("--force", action="store_true", help="Re-process even if already done.")
     args = parser.parse_args()
+
+    if args.sync:
+        from pipeline.sync import sync_from_supabase
+        sync_from_supabase(vault_dir=args.vault, delay_sec=args.delay, force=args.force)
+        return
 
     target_path = Path(args.target)
     if target_path.exists() and target_path.is_file():
