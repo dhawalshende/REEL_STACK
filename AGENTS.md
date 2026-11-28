@@ -40,9 +40,9 @@ python -m pipeline.note attach <REEL_ID_OR_NOTE_NAME> --github "https://..." --w
 ```
 
 ## 2. Project Layout
-- `pipeline/download.py` — `yt-dlp` video + `.info.json` metadata
-- `pipeline/transcribe.py` — `faster-whisper` (`medium`, `task="translate"`) + timestamps via `ffmpeg`
-- `pipeline/frames.py` — 4-step dynamic scene + `dHash` + local `RapidOCR` funnel (0–5 frames)
+- `pipeline/download.py` — `yt-dlp` reel video & `/p/` image/carousel slide downloader + `.info.json` metadata
+- `pipeline/transcribe.py` — `faster-whisper` (`medium`, `task="translate"`, skips image-only posts & silent clips) + timestamps via `ffmpeg`
+- `pipeline/frames.py` — 4-step dynamic scene + `dHash` + local `RapidOCR` funnel (0–5 frames on reels, up to 25 slides on posts)
 - `pipeline/extract.py` — Agent Mode `inbox/<id>/` bundler + JSON schema validator
 - `pipeline/note.py` — Content-named Obsidian `.md` writer, `attach`, `save-all`, `_index.md`, `Reels Library.base`, auto-cleanup
 - `pipeline/run.py` — Single URL, `urls.txt`, and `--sync` runner

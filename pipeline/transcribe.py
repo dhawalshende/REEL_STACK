@@ -49,7 +49,10 @@ def _extract_audio(video_path: Path) -> np.ndarray:
         capture_output=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"ffmpeg audio extraction failed:\n{result.stderr.decode()}")
+        stderr = result.stderr.decode("utf-8", errors="replace")
+        if "does not contain any stream" in stderr:
+            return np.zeros(0, dtype=np.float32)
+        raise RuntimeError(f"ffmpeg audio extraction failed:\n{stderr}")
     return np.frombuffer(result.stdout, dtype=np.float32)
 
 
@@ -94,14 +97,14 @@ def load_transcript(video_path: str | Path) -> dict:
     return json.loads(tr_path.read_text(encoding="utf-8"))
 
 
-def transcribe(video_path: str | Path, save_json: bool = True) -> dict:
-    video_path = Path(video_path)
-    if not video_path.exists():
-        raise FileNotFoundError(f"Video not found: {video_path}")
-
+def _transcribe_single_video(video_path: Path) -> dict:
+    """Extract audio and translate speech to English for one video file."""
     # --- Audio ---
     print("Extracting audio with ffmpeg...")
     audio = _extract_audio(video_path)
+    if audio.size == 0:
+        print(f"No audio stream in {video_path.name}; skipping Whisper.")
+        return {"language": "", "language_probability": 0.0, "text": "", "segments": []}
     duration = len(audio) / SAMPLE_RATE
     print(f"Audio: {duration:.1f}s")
 
@@ -124,19 +127,54 @@ def transcribe(video_path: str | Path, save_json: bool = True) -> dict:
     ]
     full_text = " ".join(seg["text"] for seg in segments).strip()
 
-    result = {
+    print(f"Source language: {info.language} ({info.language_probability:.0%} confidence)")
+    return {
         "language": info.language,
         "language_probability": round(info.language_probability, 3),
         "text": full_text,
         "segments": segments,
     }
 
+
+def transcribe(video_path: str | Path, save_json: bool = True) -> dict:
+    media_path = Path(video_path)
+    if not media_path.exists():
+        raise FileNotFoundError(f"Media not found: {media_path}")
+
+    if media_path.is_dir():
+        slide_videos = sorted(media_path.glob("slide_*.mp4"))
+        if not slide_videos:
+            result = {"language": "", "language_probability": 0.0, "text": "", "segments": []}
+            print("Image-only post: skipping Whisper transcription.")
+        else:
+            texts: list[str] = []
+            segments: list[dict] = []
+            lang = ""
+            prob = 0.0
+            for vp in slide_videos:
+                slide_res = _transcribe_single_video(vp)
+                lang = lang or slide_res["language"]
+                prob = max(prob, slide_res["language_probability"])
+                if slide_res["text"]:
+                    texts.append(f"[{vp.stem}] {slide_res['text']}")
+                for seg in slide_res["segments"]:
+                    segments.append({**seg, "slide": vp.stem})
+            result = {
+                "language": lang,
+                "language_probability": prob,
+                "text": "\n".join(texts).strip(),
+                "segments": segments,
+            }
+    else:
+        result = _transcribe_single_video(media_path)
+
+    full_text = result["text"]
     if save_json:
-        tr_path = video_path.with_suffix(".transcript.json")
+        tr_path = media_path.with_suffix(".transcript.json")
         tr_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    print(f"Source language: {info.language} ({info.language_probability:.0%} confidence)")
-    print(f"\nTranscript ({len(full_text)} chars, {len(segments)} segments):\n{full_text}\n")
+    if full_text:
+        print(f"\nTranscript ({len(full_text)} chars, {len(result['segments'])} segments):\n{full_text}\n")
     return result
 
 

@@ -170,8 +170,12 @@ def _cleanup_reel_artifacts(
     frames_root: str | Path = "frames",
     inbox_root: str | Path = "inbox",
 ) -> None:
+    dl_dir = Path(downloads_root) / reel_id
+    if dl_dir.is_dir():
+        shutil.rmtree(dl_dir)
     for path in Path(downloads_root).glob(f"{reel_id}.*"):
-        path.unlink(missing_ok=True)
+        if path.is_file():
+            path.unlink(missing_ok=True)
     for folder in (Path(frames_root) / reel_id, Path(inbox_root) / reel_id):
         if folder.exists():
             shutil.rmtree(folder)

@@ -30,13 +30,16 @@ from pipeline.gpu import register_cuda_dlls
 from pipeline.transcribe import load_transcript
 
 MAX_FRAMES = 5
+MAX_POST_FRAMES = 25
 WIDTH = 720
 SCENE_THRESHOLD = 0.18   # catches visual cuts & UI overlays
 MIN_GAP_SEC = 0.8        # prevents burst frames during transitions
 MAX_GAP_SEC = 2.0        # catches typing animations / slow reveals
 DHASH_MAX_HAMMING = 6    # <=6/64 bits difference = visually identical frame
 OCR_MIN_CONF = 0.72      # drops skewed/blurry background decoration text
+POST_OCR_MIN_CONF = 0.60 # slightly more permissive for stylized post typography
 SLIDE_OVERLAP_MAX = 0.40 # >=40% token overlap with a kept frame = duplicate slide
+POST_OVERLAP_MAX = 0.85  # posts often share branding headers; only drop true duplicates
 MIN_SCORE = 12           # drops decorative B-roll & low-info subtitle frames
 _OCR_ENGINE: RapidOCR | None = None
 
@@ -179,6 +182,19 @@ def _get_ocr() -> RapidOCR:
     return _OCR_ENGINE
 
 
+def _extract_ocr_lines(ocr: RapidOCR, path: Path, min_conf: float) -> tuple[str, set[str], bool]:
+    """Run local RapidOCR on one image and return (joined_text, meaningful_tokens, high_signal)."""
+    result, _ = ocr(str(path))
+    lines = [item[1].strip() for item in (result or []) if float(item[2]) >= min_conf and item[1].strip()]
+    ocr_text = " | ".join(lines)
+    if not ocr_text:
+        return "", set(), False
+    tokens = _tokenize(ocr_text)
+    meaningful_tokens = {tok for tok in tokens if len(tok) >= 3 and tok not in SUBTITLE_FILLER}
+    high_signal = bool(HIGH_SIGNAL_RE.search(ocr_text))
+    return ocr_text, meaningful_tokens, high_signal
+
+
 def _filter_with_ocr(
     unique_frames: list[tuple[Path, float]],
     known_text: str,
@@ -191,16 +207,11 @@ def _filter_with_ocr(
     survivors: list[dict] = []
 
     for path, ts in unique_frames:
-        result, _ = ocr(str(path))
-        lines = [item[1].strip() for item in (result or []) if float(item[2]) >= OCR_MIN_CONF and item[1].strip()]
-        ocr_text = " | ".join(lines)
+        ocr_text, meaningful_tokens, high_signal = _extract_ocr_lines(ocr, path, OCR_MIN_CONF)
         if not ocr_text:
             continue
 
-        high_signal = bool(HIGH_SIGNAL_RE.search(ocr_text))
-        tokens = _tokenize(ocr_text)
         words = re.findall(r"[a-zA-Z0-9_-]+", ocr_text)
-        meaningful_tokens = {tok for tok in tokens if len(tok) >= 3 and tok not in SUBTITLE_FILLER}
 
         # Drop duplicate slide if its readable words heavily overlap an already-kept frame
         if meaningful_tokens and seen_ocr_tokens:
@@ -242,44 +253,131 @@ def _filter_with_ocr(
     return top
 
 
+def _collect_post_candidates(post_dir: Path, tmp_dir: Path) -> list[tuple[Path, float]]:
+    """Collect resized image slides and keyframed video-slide candidates from a post folder."""
+    candidates: list[tuple[Path, float]] = []
+    slides = sorted(post_dir.glob("slide_*.*"))
+    for slide_path in slides:
+        m = re.search(r"slide_(\d+)", slide_path.stem)
+        slide_num = float(int(m.group(1))) if m else float(len(candidates) + 1)
+        ext = slide_path.suffix.lower()
+
+        if ext in (".jpg", ".jpeg", ".png", ".webp"):
+            dest = tmp_dir / f"post_{int(slide_num):02d}_0000.jpg"
+            with Image.open(slide_path) as img:
+                rgb = img.convert("RGB")
+                if rgb.width > WIDTH:
+                    new_h = max(1, round(rgb.height * (WIDTH / rgb.width)))
+                    rgb = rgb.resize((WIDTH, new_h), Image.Resampling.LANCZOS)
+                rgb.save(dest, format="JPEG", quality=90)
+            candidates.append((dest, slide_num))
+        elif ext in (".mp4", ".mov", ".mkv", ".webm"):
+            slide_tmp = tmp_dir / f"vid_{slide_path.stem}"
+            slide_tmp.mkdir(parents=True, exist_ok=True)
+            vid_cands = _dedup_visual(_sample_candidates(slide_path, slide_tmp))
+            for idx, (cand_path, ts) in enumerate(vid_cands[:3], start=1):
+                dest = tmp_dir / f"post_{int(slide_num):02d}_{idx:04d}.jpg"
+                shutil.copy2(cand_path, dest)
+                candidates.append((dest, round(slide_num + min(ts, 99.0) / 1000.0, 3)))
+
+    return candidates
+
+
+def _filter_post_with_ocr(
+    unique_frames: list[tuple[Path, float]],
+    segments: list[dict],
+) -> list[dict]:
+    """Run local RapidOCR across post slides and keep all non-duplicate informative slides."""
+    ocr = _get_ocr()
+    seen_ocr_tokens: set[str] = set()
+    survivors: list[dict] = []
+    fallback: list[dict] = []
+
+    for path, slide_pos in unique_frames:
+        slide_tag = f"slide_{int(slide_pos):02d}"
+        ocr_text, meaningful_tokens, high_signal = _extract_ocr_lines(ocr, path, POST_OCR_MIN_CONF)
+
+        slide_segs = [s for s in segments if s.get("slide") == slide_tag]
+        spoken_then = " ".join(s.get("text", "") for s in slide_segs).strip()
+        fallback.append({
+            "src_path": path,
+            "timestamp": round(slide_pos, 2),
+            "ocr_text": ocr_text,
+            "spoken_then": spoken_then,
+            "score": 10,
+        })
+
+        if not ocr_text and not spoken_then:
+            continue
+
+        if meaningful_tokens and seen_ocr_tokens:
+            overlap = len(meaningful_tokens & seen_ocr_tokens) / len(meaningful_tokens)
+            if overlap >= POST_OVERLAP_MAX:
+                continue
+
+        score = (10 if high_signal else 5) + len(meaningful_tokens) * 2
+        seen_ocr_tokens.update(meaningful_tokens)
+        survivors.append({
+            "src_path": path,
+            "timestamp": round(slide_pos, 2),
+            "ocr_text": ocr_text,
+            "spoken_then": spoken_then,
+            "score": score,
+        })
+
+    kept = survivors if survivors else fallback
+    return kept[:MAX_POST_FRAMES]
+
+
 def get_frames(
     video_path: str | Path,
     out_dir: str | Path = "frames",
     caption: str | None = None,
     transcript_data: dict | None = None,
 ) -> list[dict]:
-    video_path = Path(video_path)
-    if not video_path.exists():
-        raise FileNotFoundError(f"Video not found: {video_path}")
+    media_path = Path(video_path)
+    if not media_path.exists():
+        raise FileNotFoundError(f"Media not found: {media_path}")
 
     if caption is None:
-        caption = load_metadata(video_path).get("caption", "")
+        caption = load_metadata(media_path).get("caption", "")
     if transcript_data is None:
-        transcript_data = load_transcript(video_path)
+        transcript_data = load_transcript(media_path)
 
     transcript_text = transcript_data.get("text", "")
     segments = transcript_data.get("segments", [])
-    known_text = f"{caption}\n{transcript_text}"
 
-    reel_out_dir = Path(out_dir) / video_path.stem
+    reel_out_dir = Path(out_dir) / media_path.stem
     if reel_out_dir.exists():
         shutil.rmtree(reel_out_dir)
 
     with tempfile.TemporaryDirectory(prefix="reel_frames_") as tmp:
         tmp_dir = Path(tmp)
-        candidates = _sample_candidates(video_path, tmp_dir)
-        unique = _dedup_visual(candidates)
-        survivors = _filter_with_ocr(unique, known_text, segments)
-
-        print(
-            f"Frame funnel: {len(candidates)} sampled -> "
-            f"{len(unique)} visually unique -> "
-            f"{len(survivors)} high-signal kept"
-        )
-
-        if not survivors:
-            print("Zero-frame exit: caption + transcript already cover the reel. No images needed.")
-            return []
+        is_post = media_path.is_dir()
+        if is_post:
+            candidates = _collect_post_candidates(media_path, tmp_dir)
+            unique = _dedup_visual(candidates)
+            survivors = _filter_post_with_ocr(unique, segments)
+            print(
+                f"Post frame funnel: {len(candidates)} slide frame(s) -> "
+                f"{len(unique)} visually unique -> "
+                f"{len(survivors)} kept"
+            )
+            if not survivors:
+                return []
+        else:
+            known_text = f"{caption}\n{transcript_text}"
+            candidates = _sample_candidates(media_path, tmp_dir)
+            unique = _dedup_visual(candidates)
+            survivors = _filter_with_ocr(unique, known_text, segments)
+            print(
+                f"Frame funnel: {len(candidates)} sampled -> "
+                f"{len(unique)} visually unique -> "
+                f"{len(survivors)} high-signal kept"
+            )
+            if not survivors:
+                print("Zero-frame exit: caption + transcript already cover the reel. No images needed.")
+                return []
 
         reel_out_dir.mkdir(parents=True, exist_ok=True)
         final_frames: list[dict] = []
@@ -294,7 +392,8 @@ def get_frames(
                 "score": item["score"],
             }
             final_frames.append(entry)
-            print(f"  [{entry['timestamp']:5.1f}s | score={entry['score']:2d}] {dest.name}: {entry['ocr_text'][:90]}")
+            prefix = f"slide={entry['timestamp']:5.1f}" if is_post else f"{entry['timestamp']:5.1f}s"
+            print(f"  [{prefix} | score={entry['score']:2d}] {dest.name}: {entry['ocr_text'][:90]}")
 
         meta_file = reel_out_dir / "frames.json"
         meta_file.write_text(json.dumps(final_frames, indent=2, ensure_ascii=False), encoding="utf-8")

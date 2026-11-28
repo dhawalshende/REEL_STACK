@@ -1,12 +1,12 @@
 # Reel Stack
 
-Turn saved Instagram Reels into a searchable, structured **Obsidian Knowledge Base** that works for both you and your AI coding agents.
+Turn saved Instagram Reels and Posts (single images & multi-slide carousels) into a searchable, structured **Obsidian Knowledge Base** that works for both you and your AI coding agents.
 
 ```
-Instagram Reel URL(s)
-  → yt-dlp (video + caption/creator metadata)
-  → faster-whisper medium (multilingual speech → clean English transcript)
-  → smart frame funnel (ffmpeg scene cuts + dHash dedup + local RapidOCR → 0–5 frames)
+Instagram Reel or Post URL(s) (/reel/ or /p/)
+  → yt-dlp (video or image/carousel slides + caption/creator metadata)
+  → faster-whisper medium (skipped for image posts; translates spoken reels/video slides)
+  → smart frame funnel (ffmpeg scene cuts + dHash dedup + local RapidOCR)
   → Agent Mode (inbox/<id>/ + web-verified GitHub/website lookup)
   → Obsidian Vault (<Tool Name>.md + _index.md + Reels Library.base + auto-cleanup)
 ```
@@ -17,7 +17,7 @@ Instagram Reel URL(s)
 
 - **Content-named notes for Graph View:** Files are named after the tool or topic (e.g., `Modern Web Guidance.md`, `Remotion.md`), not random IDs — with safe disambiguation if two reels cover the same topic.
 - **Zero raw transcript clutter:** Final Markdown notes keep only reusable knowledge (`name`, `type`, `category`, `gist`, `Summary`, `Setup & Commands`, `Full Notes & Key Points`, `website`, `github`, `links`, `products`, `search_terms`). Irrelevant empty fields are omitted.
-- **Zero-waste Smart Frame Funnel:** Dynamic scene detection + `Pillow` perceptual hashing + local `RapidOCR` drops talking-head shots, duplicate slides, and animated captions — passing only `0–5` high-signal frames (or `0` images when caption + transcript cover everything).
+- **Zero-waste Smart Frame Funnel:** Dynamic scene detection + `Pillow` perceptual hashing + local `RapidOCR` drops talking-head shots, duplicate slides, and animated captions — keeping `0–5` high-signal frames on reels (`0` when caption + transcript cover everything) and all unique informative slides (`up to 25`) on `/p/` image or mixed carousels.
 - **100% free & local pre-processing:** Download, translation/transcription, and OCR run locally on your machine with `$0` API cost. Agent Mode uses your IDE agent (`Antigravity`, `Claude Code`, `Cursor`, `Codex`) with no external API keys needed.
 - **Missing-link resolution + attachments:** If a reel names a repo or tool without printing the URL, the AI agent verifies and fetches the official GitHub/website link automatically — or flags `needs_link: true` and asks you to paste it (directly inside `Reels Library.base` or via `attach`).
 - **Two Obsidian-wide dashboards (`_index.md` + `Reels Library.base`):** Browse 100+ saved reels on one screen grouped by category, filter/edit inline in Obsidian Bases, and let AI agents scan `_index.md` in one read.
@@ -73,8 +73,9 @@ python -m pipeline.run --sync
 # Or process all URLs in urls.txt:
 python -m pipeline.run
 
-# Or process a single reel:
+# Or process a single reel or post:
 python -m pipeline.run "https://www.instagram.com/reel/<REEL_ID>/"
+python -m pipeline.run "https://www.instagram.com/p/<POST_ID>/"
 ```
 Already-processed reels (checked by frontmatter `id:` in your Obsidian vault) and duplicates are skipped automatically before touching Instagram, consecutive downloads pause safely (`--delay 5`s), and errors log to `failures.log`.
 
@@ -136,9 +137,9 @@ reel-stack/
 ├── AGENTS.md                           # Agent operating guide (single source of truth)
 ├── CLAUDE.md                           # Points Claude/agents to AGENTS.md
 ├── pipeline/
-│   ├── download.py                     # Layer 1: yt-dlp video + clean .info.json metadata
-│   ├── transcribe.py                   # Layer 2: faster-whisper (medium, translate) + timestamps
-│   ├── frames.py                       # Layer 3: dynamic scene + dHash + local RapidOCR funnel
+│   ├── download.py                     # Layer 1: yt-dlp video/post slides + clean .info.json metadata
+│   ├── transcribe.py                   # Layer 2: faster-whisper (skips image posts/silent clips) + timestamps
+│   ├── frames.py                       # Layer 3: dynamic scene + dHash + local RapidOCR funnel (reels & posts)
 │   ├── gpu.py                          # Optional CUDA 12 DLL helper (auto-falls back to CPU)
 │   ├── extract.py                      # Layer 4: Agent Mode inbox bundler + schema validator
 │   ├── note.py                         # Layer 5: Obsidian note writer, attach, _index.md, .base

@@ -5,10 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pipeline.extract import validate_extracted
+from pipeline.download import _pick_best_thumbnail
+from pipeline.extract import prepare_inbox, validate_extracted
+from pipeline.frames import get_frames
 from pipeline.gpu import register_cuda_dlls
-from pipeline.note import attach_to_note, save_note
+from pipeline.note import _cleanup_reel_artifacts, attach_to_note, save_note
 from pipeline.run import extract_reel_id, wait_rate_limit
+from pipeline.transcribe import _transcribe_single_video, transcribe
 
 
 class TestRunHelpers(unittest.TestCase):
@@ -127,6 +130,83 @@ class TestGpuHelper(unittest.TestCase):
     def test_register_cuda_dlls_is_safe_and_idempotent(self) -> None:
         register_cuda_dlls()
         register_cuda_dlls()
+
+
+class TestPostSupport(unittest.TestCase):
+    def test_pick_best_thumbnail_selects_highest_resolution(self) -> None:
+        entry = {
+            "thumbnails": [
+                {"url": "https://cdn.example/small.jpg", "width": 320, "height": 320},
+                {"url": "https://cdn.example/full.jpg", "width": 1080, "height": 1350},
+                {"url": "https://cdn.example/med.jpg", "width": 640, "height": 800},
+            ]
+        }
+        self.assertEqual(_pick_best_thumbnail(entry), "https://cdn.example/full.jpg")
+
+    def test_post_directory_pipeline_and_cleanup(self) -> None:
+        from PIL import Image, ImageDraw
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dl_dir = root / "downloads"
+            frames_dir = root / "frames"
+            inbox_dir = root / "inbox"
+            post_dir = dl_dir / "PostTest1"
+            post_dir.mkdir(parents=True)
+
+            (dl_dir / "PostTest1.info.json").write_text(
+                json.dumps(
+                    {
+                        "id": "PostTest1",
+                        "url": "https://www.instagram.com/p/PostTest1/",
+                        "media_type": "post",
+                        "creator": "Test Author",
+                        "caption": "Carousel post summary",
+                        "upload_date": "20261128",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            for idx, color in enumerate([(240, 240, 240), (30, 30, 60)], start=1):
+                img = Image.new("RGB", (800, 1000), color=color)
+                draw = ImageDraw.Draw(img)
+                draw.rectangle([50, 50 + idx * 100, 750, 200 + idx * 100], fill=(20, 180, 120))
+                img.save(post_dir / f"slide_{idx:02d}.jpg", format="JPEG")
+
+            tr = transcribe(post_dir, save_json=True)
+            self.assertEqual(tr["text"], "")
+            self.assertTrue((dl_dir / "PostTest1.transcript.json").exists())
+
+            frames = get_frames(post_dir, out_dir=frames_dir, caption="Carousel post summary", transcript_data=tr)
+            self.assertGreaterEqual(len(frames), 1)
+            self.assertTrue((frames_dir / "PostTest1" / "frames.json").exists())
+
+            bundle_dir = prepare_inbox(post_dir, inbox_root=inbox_dir, frames_root=frames_dir)
+            bundle = json.loads((bundle_dir / "bundle.json").read_text(encoding="utf-8"))
+            self.assertEqual(bundle["id"], "PostTest1")
+            self.assertGreaterEqual(len(bundle["frames"]), 1)
+
+            _cleanup_reel_artifacts("PostTest1", downloads_root=dl_dir, frames_root=frames_dir, inbox_root=inbox_dir)
+            self.assertFalse(post_dir.exists())
+            self.assertFalse((dl_dir / "PostTest1.info.json").exists())
+            self.assertFalse((frames_dir / "PostTest1").exists())
+            self.assertFalse((inbox_dir / "PostTest1").exists())
+
+    def test_silent_video_skips_whisper(self) -> None:
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            silent_mp4 = Path(tmp) / "silent.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.5",
+                    "-c:v", "libx264", "-t", "0.5", str(silent_mp4), "-y", "-loglevel", "error",
+                ],
+                check=True,
+            )
+            res = _transcribe_single_video(silent_mp4)
+            self.assertEqual(res["text"], "")
+            self.assertEqual(res["segments"], [])
 
 
 if __name__ == "__main__":
