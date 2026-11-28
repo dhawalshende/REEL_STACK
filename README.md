@@ -150,10 +150,12 @@ reel-stack/
 │   └── functions/telegram-webhook/index.ts
 ├── config.example.toml                 # Copy to config.toml (gitignored)
 ├── urls.example.txt                    # Copy to urls.txt (gitignored)
+├── LICENSE
 ├── requirements.txt
 ├── requirements-gpu.txt                # Optional NVIDIA CUDA 12 + onnxruntime-gpu wheels
 ├── setup.ps1                           # 1-command Windows setup
 ├── setup.sh                            # 1-command macOS/Linux setup
+├── tests/test_pipeline.py              # Offline unit tests (python -m unittest discover -s tests)
 └── README.md
 ```
 

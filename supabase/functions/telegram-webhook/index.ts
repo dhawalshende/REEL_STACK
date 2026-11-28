@@ -93,7 +93,7 @@ Deno.serve(async (req: Request) => {
   if (!rawText || rawText.startsWith("/start") || rawText.startsWith("/help")) {
     await replyTelegram(
       chatId,
-      "Reel Stack ready.\n\nShare any Instagram Reel here (with optional notes or DM link in the same message), or reply to a queued reel to attach extra notes/links.",
+      "Reel Stack ready.\n\nShare any Instagram Reel or Post here (with optional notes or DM link in the same message), or reply to a queued item to attach extra notes/links.",
       messageId,
     );
     return new Response("OK", { status: 200 });
@@ -163,7 +163,7 @@ Deno.serve(async (req: Request) => {
 
   await replyTelegram(
     chatId,
-    "No Instagram Reel link found. Share a reel URL, or reply directly to a queued reel message to attach a DM link/note.",
+    "No Instagram Reel or Post link found. Share an Instagram URL, or reply directly to a queued item to attach a DM link/note.",
     messageId,
   );
   return new Response("OK", { status: 200 });
