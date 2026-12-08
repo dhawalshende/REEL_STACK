@@ -20,7 +20,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pipeline.note import resolve_vault_dir
-from pipeline.run import extract_reel_id, is_already_done, process_one, wait_rate_limit
+from pipeline.run import (
+    extract_reel_id,
+    is_already_done,
+    process_one,
+    resolve_instagram_url,
+    wait_rate_limit,
+)
 
 
 def load_supabase_config() -> tuple[str, str]:
@@ -119,7 +125,7 @@ def sync_from_supabase(
 
     for idx, row in enumerate(rows, start=1):
         row_id = row["id"]
-        url = row["url"]
+        url = resolve_instagram_url(row["url"])
         notes = row.get("user_notes", "") or ""
         reel_id = row.get("reel_id") or extract_reel_id(url)
 

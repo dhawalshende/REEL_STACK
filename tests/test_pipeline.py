@@ -1,16 +1,19 @@
 """Unit tests for core Reel Stack pipeline modules (offline, no GPU/network required)."""
 
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 from pipeline.download import _pick_best_thumbnail
 from pipeline.extract import prepare_inbox, validate_extracted
 from pipeline.frames import get_frames
 from pipeline.gpu import register_cuda_dlls
 from pipeline.note import _cleanup_reel_artifacts, attach_to_note, save_note
-from pipeline.run import extract_reel_id, wait_rate_limit
+from pipeline.run import extract_reel_id, resolve_instagram_url, wait_rate_limit
 from pipeline.transcribe import _transcribe_single_video, transcribe
 
 
@@ -33,6 +36,27 @@ class TestRunHelpers(unittest.TestCase):
     def test_wait_rate_limit_noop_when_none_or_zero(self) -> None:
         wait_rate_limit(None, 5.0)
         wait_rate_limit(0.0, 0.0)
+
+    def test_resolve_instagram_url_noop_for_canonical(self) -> None:
+        url = "https://www.instagram.com/reel/DgaZzXjTnT6/?bqrl=abc"
+        self.assertEqual(resolve_instagram_url(url), url)
+
+    def test_resolve_instagram_url_follows_share_redirect(self) -> None:
+        err = urllib.error.HTTPError(
+            "https://www.instagram.com/share/BAgTRFEctp",
+            302,
+            "Found",
+            {"Location": "https://www.instagram.com/reel/De6GHbIMi8u/?evlk=abc"},
+            io.BytesIO(b""),
+        )
+        with patch("urllib.request.OpenerDirector.open", side_effect=err):
+            resolved = resolve_instagram_url("https://www.instagram.com/share/BAgTRFEctp")
+        self.assertEqual(resolved, "https://www.instagram.com/reel/De6GHbIMi8u/")
+
+    def test_resolve_instagram_url_fallback_on_error(self) -> None:
+        share_url = "https://www.instagram.com/share/BAgTRFEctp"
+        with patch("urllib.request.OpenerDirector.open", side_effect=OSError("network down")):
+            self.assertEqual(resolve_instagram_url(share_url), share_url)
 
 
 class TestExtractValidation(unittest.TestCase):

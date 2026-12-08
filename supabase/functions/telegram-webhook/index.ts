@@ -12,7 +12,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const IG_URL_RE = /https?:\/\/(?:www\.)?instagram\.com\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)\/?(?:\?[^\s]*)?/i;
+const CANONICAL_IG_RE = /https?:\/\/(?:www\.)?instagram\.com\/(reel|reels|p)\/([A-Za-z0-9_-]+)\/?(?:\?[^\s]*)?/i;
+const SHARE_IG_RE = /https?:\/\/(?:www\.)?instagram\.com\/share\/(?:(?:reel|p)\/)?([A-Za-z0-9_-]+)\/?(?:\?[^\s]*)?/i;
 
 const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const ALLOWED_USER_ID = Deno.env.get("ALLOWED_TELEGRAM_USER_ID") ?? "";
@@ -36,17 +37,59 @@ async function replyTelegram(chatId: number, text: string, replyToMessageId?: nu
   });
 }
 
-function parseInstagramInput(rawText: string): { url: string; reelId: string; notes: string } | null {
-  const match = rawText.match(IG_URL_RE);
-  if (!match) return null;
+function buildCanonicalUrl(kind: string, reelId: string): string {
+  const pathKind = kind.toLowerCase() === "p" ? "p" : "reel";
+  return `https://www.instagram.com/${pathKind}/${reelId}/`;
+}
 
-  const fullMatch = match[0];
-  const reelId = match[1];
-  const pathKind = fullMatch.toLowerCase().includes("/p/") ? "p" : "reel";
-  const cleanUrl = `https://www.instagram.com/${pathKind}/${reelId}/`;
+async function resolveShareUrl(shareUrl: string, maxHops = 5): Promise<{ url: string; reelId: string } | null> {
+  let current = shareUrl;
+  for (let i = 0; i < maxHops; i++) {
+    try {
+      const res = await fetch(current, {
+        method: "GET",
+        redirect: "manual",
+        headers: { "User-Agent": "Mozilla/5.0" },
+      });
+      await res.body?.cancel();
+      const loc = res.headers.get("location");
+      if (!loc) break;
+      const nextUrl = new URL(loc, current).toString();
+      const match = nextUrl.match(CANONICAL_IG_RE);
+      if (match) {
+        return { url: buildCanonicalUrl(match[1], match[2]), reelId: match[2] };
+      }
+      current = nextUrl;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function parseInstagramInput(
+  rawText: string,
+): Promise<{ url: string; reelId: string | null; notes: string } | null> {
+  const canonicalMatch = rawText.match(CANONICAL_IG_RE);
+  if (canonicalMatch) {
+    const fullMatch = canonicalMatch[0];
+    const reelId = canonicalMatch[2];
+    const notes = rawText.replace(fullMatch, "").replace(/^\s*[-|:]\s*/, "").trim();
+    return { url: buildCanonicalUrl(canonicalMatch[1], reelId), reelId, notes };
+  }
+
+  const shareMatch = rawText.match(SHARE_IG_RE);
+  if (!shareMatch) return null;
+
+  const fullMatch = shareMatch[0];
   const notes = rawText.replace(fullMatch, "").replace(/^\s*[-|:]\s*/, "").trim();
+  const resolved = await resolveShareUrl(fullMatch);
+  if (resolved) {
+    return { url: resolved.url, reelId: resolved.reelId, notes };
+  }
 
-  return { url: cleanUrl, reelId, notes };
+  const cleanShareUrl = fullMatch.split("?")[0];
+  return { url: cleanShareUrl, reelId: null, notes };
 }
 
 Deno.serve(async (req: Request) => {
@@ -93,21 +136,25 @@ Deno.serve(async (req: Request) => {
   if (!rawText || rawText.startsWith("/start") || rawText.startsWith("/help")) {
     await replyTelegram(
       chatId,
-      "Reel Stack ready.\n\nShare any Instagram Reel or Post here (with optional notes or DM link in the same message), or reply to a queued item to attach extra notes/links.",
+      "Reel Stack ready.\n\nShare any Instagram Reel here (with optional notes or DM link in the same message), or reply to a queued reel to attach extra notes/links.",
       messageId,
     );
     return new Response("OK", { status: 200 });
   }
 
-  // Case 1: Message contains an Instagram Reel/Post link -> queue it
-  const parsed = parseInstagramInput(rawText);
+  // Case 1: Message contains an Instagram Reel/Post/Share link -> queue it
+  const parsed = await parseInstagramInput(rawText);
   if (parsed) {
-    const { data: existing } = await supabase
+    const existingQuery = supabase
       .from("pending_reels")
       .select("id, user_notes")
-      .eq("reel_id", parsed.reelId)
-      .eq("status", "pending")
-      .maybeSingle();
+      .eq("status", "pending");
+
+    const { data: existing } = parsed.reelId
+      ? await existingQuery.eq("reel_id", parsed.reelId).maybeSingle()
+      : await existingQuery.eq("url", parsed.url).maybeSingle();
+
+    const label = parsed.reelId ?? "share link";
 
     if (existing) {
       if (parsed.notes) {
@@ -116,9 +163,9 @@ Deno.serve(async (req: Request) => {
           .from("pending_reels")
           .update({ user_notes: merged })
           .eq("id", existing.id);
-        await replyTelegram(chatId, `Already queued (${parsed.reelId}) — appended your note.`, messageId);
+        await replyTelegram(chatId, `Already queued (${label}) — appended your note.`, messageId);
       } else {
-        await replyTelegram(chatId, `Already queued (${parsed.reelId}).`, messageId);
+        await replyTelegram(chatId, `Already queued (${label}).`, messageId);
       }
       return new Response("OK", { status: 200 });
     }
@@ -138,7 +185,10 @@ Deno.serve(async (req: Request) => {
     }
 
     const noteAck = parsed.notes ? "\nWith note attached." : "";
-    await replyTelegram(chatId, `Saved (${parsed.reelId}). Queued for Reel Stack.${noteAck}`, messageId);
+    const savedMsg = parsed.reelId
+      ? `Saved (${parsed.reelId}). Queued for Reel Stack.${noteAck}`
+      : `Saved share link. Will resolve on sync.${noteAck}`;
+    await replyTelegram(chatId, savedMsg, messageId);
     return new Response("OK", { status: 200 });
   }
 
@@ -156,14 +206,14 @@ Deno.serve(async (req: Request) => {
     if (target) {
       const merged = [target.user_notes, rawText].filter(Boolean).join("\n");
       await supabase.from("pending_reels").update({ user_notes: merged }).eq("id", target.id);
-      await replyTelegram(chatId, `Attached to queued reel (${target.reel_id}).`, messageId);
+      await replyTelegram(chatId, `Attached to queued reel (${target.reel_id ?? "share link"}).`, messageId);
       return new Response("OK", { status: 200 });
     }
   }
 
   await replyTelegram(
     chatId,
-    "No Instagram Reel or Post link found. Share an Instagram URL, or reply directly to a queued item to attach a DM link/note.",
+    "No Instagram Reel link found. Share a reel URL, or reply directly to a queued reel message to attach a DM link/note.",
     messageId,
   );
   return new Response("OK", { status: 200 });

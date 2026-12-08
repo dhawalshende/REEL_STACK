@@ -4,7 +4,7 @@ save_note(reel_id, ...) -> Path
 attach_to_note(reel_id, ...) -> Path
 
 Reads `inbox/<reel_id>/extracted.json` + `bundle.json`, validates the schema,
-and writes a clean, searchable Obsidian Markdown note into `reels/<Tool Name>.md`.
+and writes a clean, searchable Obsidian Markdown note into `reels/<reel_id>.md`.
 Never overwrites an existing note unless `overwrite=True`.
 
 Also supports attaching DM links, notes, products, or files (PDFs/images/docs)
@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tomllib
 from datetime import date
 from pathlib import Path

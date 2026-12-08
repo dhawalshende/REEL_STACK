@@ -15,6 +15,9 @@ import argparse
 import re
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -24,13 +27,53 @@ from pipeline.frames import get_frames
 from pipeline.note import find_note_by_id, resolve_vault_dir
 from pipeline.transcribe import transcribe
 
-REEL_ID_RE = re.compile(r"instagram\.com/(?:reel|reels|p)/([A-Za-z0-9_-]+)")
+REEL_ID_RE = re.compile(r"instagram\.com/(reel|reels|p)/([A-Za-z0-9_-]+)", re.IGNORECASE)
+SHARE_URL_RE = re.compile(r"instagram\.com/share/(?:(?:reel|p)/)?([A-Za-z0-9_-]+)", re.IGNORECASE)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _canonical_instagram_url(url: str) -> str | None:
+    m = REEL_ID_RE.search(url)
+    if not m:
+        return None
+    kind = "p" if m.group(1).lower() == "p" else "reel"
+    return f"https://www.instagram.com/{kind}/{m.group(2)}/"
+
+
+def resolve_instagram_url(url: str, timeout: int = 15, max_hops: int = 5) -> str:
+    """Resolve Instagram /share/... redirect URLs to canonical /reel/<id>/ or /p/<id>/."""
+    if not SHARE_URL_RE.search(url):
+        return url
+
+    opener = urllib.request.build_opener(_NoRedirect())
+    current = url
+    for _ in range(max_hops):
+        req = urllib.request.Request(current, headers={"User-Agent": "Mozilla/5.0"})
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                if canonical := _canonical_instagram_url(resp.geturl()):
+                    return canonical
+                return url
+        except urllib.error.HTTPError as exc:
+            if exc.code in (301, 302, 303, 307, 308) and (loc := exc.headers.get("Location")):
+                current = urllib.parse.urljoin(current, loc)
+                if canonical := _canonical_instagram_url(current):
+                    return canonical
+                continue
+            return url
+        except Exception:
+            return url
+    return url
 
 
 def extract_reel_id(url: str) -> str | None:
     """Extract the Instagram shortcode/ID from a reel or post URL."""
     m = REEL_ID_RE.search(url)
-    return m.group(1) if m else None
+    return m.group(2) if m else None
 
 
 def is_already_done(
@@ -80,6 +123,7 @@ def wait_rate_limit(last_download_at: float | None, delay_sec: float) -> None:
 
 def process_one(url: str, user_notes: str = "") -> Path:
     """Run Layers 1-4 for a single reel URL and return the inbox folder path."""
+    url = resolve_instagram_url(url)
     mp4_path, metadata = download_reel(url)
     transcript_data = transcribe(mp4_path)
     get_frames(
@@ -107,6 +151,10 @@ def run_batch(
 
     for idx, (url, note) in enumerate(items, start=1):
         print(f"\n[{idx}/{len(items)}] {url}")
+        resolved_url = resolve_instagram_url(url)
+        if resolved_url != url:
+            print(f"  Resolved share URL -> {resolved_url}")
+            url = resolved_url
         reel_id = extract_reel_id(url)
 
         if reel_id:
